@@ -2,7 +2,9 @@
 
 Register-level C exercises on the **STM32F446RE** (NUCLEO-F446RE), written **without HAL** to understand what the peripherals actually do: which clock to enable, which bits to set and in what order, based on the reference manual.
 
-Each folder is a separate STM32CubeIDE project. Exercises are numbered and build on each other, from lighting an LED to a modular SPI OLED driver fed by DMA.
+Each folder is a separate STM32CubeIDE project. Exercises are numbered and build on each other, from lighting an LED to a modular SPI OLED driver fed by DMA, written first with hand-made register definitions and finally with the CMSIS device header.
+
+> **Status: complete.** All 23 exercises are done and no new ones will be added. The same application (exercise 23) rewritten with HAL, together with FreeRTOS, continues in [stm32-hal-rtos](https://github.com/Czarko-exe/stm32-hal-rtos).
 
 ## What's covered
 
@@ -16,7 +18,7 @@ Each folder is a separate STM32CubeIDE project. Exercises are numbered and build
 | Sensors / displays | BME280 (chip ID, raw data, calibration, temperature compensation), SSD1306 OLED |
 | Data transfer | DMA2 → SPI1_TX |
 | Graphics | 1 KB framebuffer, lines and rectangles, 5x7 ASCII font |
-| Code structure | Splitting a single-file project into `.c/.h` modules |
+| Code structure | Splitting a single-file project into `.c/.h` modules, moving from hand-written register addresses to CMSIS |
 
 ## Exercises
 
@@ -36,7 +38,7 @@ Each folder is a separate STM32CubeIDE project. Exercises are numbered and build
 | 10-uart-rx-ringbuffer | RX ring buffer so no characters are lost |
 | 11-dimmer-terminal | LED dimmer controlled by terminal and button (TIM2 + USART2 + EXTI) |
 
-### Stage 2: I2C, SPI, OLED, DMA, modules
+### Stage 2: I2C, SPI, OLED, DMA, modules, CMSIS
 
 | Folder | Topic |
 |---|---|
@@ -51,12 +53,13 @@ Each folder is a separate STM32CubeIDE project. Exercises are numbered and build
 | 20-oled-temperature | BME280 temperature on the OLED every second, own number formatting (no printf), I2C error handling |
 | 21-oled-dma | Framebuffer sent by DMA2 (stream 3, channel 3) to SPI1_TX, ~4 ms of CPU time freed per frame |
 | 22-modules | Exercise 21 split into modules (see below) |
+| 23-cmsis | Exercise 22 with register access through the CMSIS device header `stm32f4xx.h` instead of `regs.h` |
 
-### Module layout (22-modules)
+### Module layout (22-modules, 23-cmsis)
 
 | Module | Responsibility |
 |---|---|
-| `regs.h` | Shared register addresses and bit definitions |
+| `regs.h` | Hand-written register addresses (22 only; replaced by `stm32f4xx.h` in 23) |
 | `timebase` | SysTick millisecond timer and delays |
 | `i2c1` | I2C1 master: register read/write, burst read |
 | `bme280` | BME280 init (calibration data) and temperature compensation |
@@ -68,6 +71,24 @@ Each folder is a separate STM32CubeIDE project. Exercises are numbered and build
 
 Internal helpers are `static`; each header exposes only the module's public API.
 
+### From hand-written registers to CMSIS (22 → 23)
+
+The program and its behaviour stay the same. Only the way registers and bits are named changes:
+
+```c
+// 22-modules: addresses from regs.h, bit positions from RM0390
+RCC_APB2ENR |= (1U << 12);                                   // SPI1 clock
+SPI1_CR1 = (1U << 2) | (2U << 3) | (1U << 9) | (1U << 8);   // master, f/8, SSM, SSI
+while (!(SPI1_SR & (1U << 1)));                              // wait for TXE
+
+// 23-cmsis: names from stm32f4xx.h
+RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
+SPI1->CR1 = SPI_CR1_MSTR | SPI_CR1_BR_1 | SPI_CR1_SSM | SPI_CR1_SSI;
+while (!(SPI1->SR & SPI_SR_TXE));
+```
+
+CMSIS is still register-level code, not a driver library: it only gives names to the addresses and bits from the reference manual.
+
 ## Lessons learned
 
 - **Enable peripherals in layers:** port clock → peripheral clock → pin mode and alternate function → configuration → enable. Most "nothing happens" bugs were a missed step here.
@@ -75,6 +96,7 @@ Internal helpers are `static`; each header exposes only the module's public API.
 - **Ending a DMA SPI transfer:** after the DMA transfer-complete flag, still wait for TXE and BSY before raising CS, otherwise the last byte gets cut off.
 - **Check every offset:** in DMA, `LIFCR` is at offset `0x08`, not `0x04`. Found by watching registers in the SFR view.
 - **Hardware matters too:** a silent SPI display turned out to be a bad breadboard contact, not a code bug.
+- **Write registers by hand first, then use CMSIS:** after typing addresses and bit positions from RM0390, every `SPI_CR1_MSTR`-style name in the CMSIS header is something I already know, not a magic constant.
 
 ## Hardware and tools
 
@@ -123,5 +145,12 @@ Debugging: global `dbg_*` variables in Live Expressions, breakpoints and the SFR
 ## Roadmap
 
 - [x] Stage 1: GPIO, SysTick, UART, PWM, ADC, interrupts
-- [ ] Stage 2: I2C, SPI, OLED, DMA, modules (done); next: CMSIS device headers, then one exercise rewritten with HAL for comparison
-- [ ] Next (separate repo): FreeRTOS weather station with BME280, OLED and UART tasks communicating through queues, unit tests in C, CMake and CI
+- [x] Stage 2: I2C, SPI, OLED, DMA, modules, CMSIS device header
+
+## What's next
+
+This repository stays register-level only. The work continues in [stm32-hal-rtos](https://github.com/Czarko-exe/stm32-hal-rtos):
+
+- exercise 23 rewritten with HAL, compared side by side with the register-level version (code size, readability, what HAL does under the hood)
+- FreeRTOS weather station: BME280, OLED and UART tasks communicating through queues
+- unit tests in C, CMake build and CI
