@@ -1,2 +1,3 @@
 *.s  linguist-vendored
 *.ld linguist-vendored
+**/Drivers/** linguist-vendored
